@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SPX Replay — Backtest S&amp;P 500</title>
+<script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+  :root{
+    --bg:#0e1117; --panel:#161b22; --panel2:#1c2330; --border:#2a3340;
+    --txt:#d7dde5; --muted:#8b97a7; --green:#26a69a; --red:#ef5350;
+    --blue:#3b82f6; --accent:#f0b90b;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--txt);font-family:'Segoe UI',system-ui,sans-serif;height:100vh;overflow:hidden;display:flex;flex-direction:column}
+  header{display:flex;align-items:center;gap:14px;padding:8px 14px;background:var(--panel);border-bottom:1px solid var(--border);flex-wrap:wrap}
+  header h1{font-size:15px;font-weight:600;letter-spacing:.5px}
+  header h1 span{color:var(--accent)}
+  .badge{font-size:11px;color:var(--muted);background:var(--panel2);padding:3px 8px;border-radius:5px}
+  .main{flex:1;display:flex;min-height:0}
+  .chartwrap{flex:1;position:relative;min-width:0}
+  #chart{position:absolute;inset:0}
+  .sidebar{width:320px;background:var(--panel);border-left:1px solid var(--border);display:flex;flex-direction:column;overflow-y:auto}
+  .section{padding:12px 14px;border-bottom:1px solid var(--border)}
+  .section h2{font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:10px}
+  .row{display:flex;justify-content:space-between;align-items:center;margin:6px 0;font-size:13px}
+  .row .lbl{color:var(--muted)}
+  .big{font-size:22px;font-weight:700}
+  .controls{display:flex;align-items:center;gap:6px;padding:8px 14px;background:var(--panel);border-bottom:1px solid var(--border);flex-wrap:wrap}
+  button{background:var(--panel2);color:var(--txt);border:1px solid var(--border);padding:7px 12px;border-radius:6px;cursor:pointer;font-size:13px;font-weight:500;transition:.12s}
+  button:hover{background:#283142;border-color:#3a475a}
+  button:active{transform:translateY(1px)}
+  button.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+  button.buy{background:var(--green);border-color:var(--green);color:#fff;flex:1}
+  button.sell{background:var(--red);border-color:var(--red);color:#fff;flex:1}
+  button.flat{background:#444c5a;border-color:#444c5a;color:#fff;width:100%}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  .tfbtn{padding:5px 9px;font-size:12px}
+  .tfbtn.active{background:var(--blue);border-color:var(--blue);color:#fff}
+  input,select{background:var(--bg);color:var(--txt);border:1px solid var(--border);padding:6px 8px;border-radius:5px;font-size:13px;width:100%}
+  .fld{margin:8px 0}
+  .fld label{display:block;font-size:11px;color:var(--muted);margin-bottom:3px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .pos{font-family:'Consolas',monospace}
+  .up{color:var(--green)} .down{color:var(--red)}
+  .trades{max-height:200px;overflow-y:auto;font-size:12px}
+  .trade{display:grid;grid-template-columns:auto 1fr auto;gap:8px;padding:5px 0;border-bottom:1px solid var(--border);font-family:'Consolas',monospace}
+  .tag{padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;align-self:center}
+  .tag.L{background:rgba(38,166,154,.2);color:var(--green)}
+  .tag.S{background:rgba(239,83,80,.2);color:var(--red)}
+  .spacer{flex:1}
+  .speed{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+  .datepick{font-size:12px}
+  .openpos{background:var(--panel2);border-radius:6px;padding:10px;margin-top:8px}
+  .kbd{font-size:10px;color:var(--muted);background:var(--bg);border:1px solid var(--border);border-radius:3px;padding:1px 5px;font-family:monospace}
+  #loading{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;font-size:16px;color:var(--muted);z-index:99}
+</style>
+</head>
+<body>
+<div id="loading">Chargement de l'historique S&amp;P 500…</div>
+
+<header>
+  <h1>SPX <span>REPLAY</span></h1>
+  <span class="badge" id="symbolInfo">S&amp;P 500 · Daily</span>
+  <span class="badge" id="dateInfo">—</span>
+  <span class="badge" id="liveHB" style="display:none;background:#16331f;color:#4ade80"></span>
+  <div class="spacer"></div>
+  <div class="datepick">
+    <span style="color:var(--muted);font-size:12px">Démarrer le replay au :</span>
+    <input type="date" id="startDate" style="width:auto;display:inline-block" />
+    <button id="setStart" class="tfbtn">Go</button>
+    <button id="randomStart" class="tfbtn">🎲 Aléatoire</button>
+    <button id="goLatest" class="tfbtn">📍 Actuel</button>
+    <button id="goNow" class="tfbtn" style="background:var(--red);border-color:var(--red);color:#fff">🕐 Maintenant</button>
+  </div>
+</header>
+
+<div class="controls">
+  <button id="tf_1m" class="tfbtn" title="Intraday (ES, via serveur)">1m</button>
+  <button id="tf_5m" class="tfbtn" title="Intraday (ES, via serveur)">5m</button>
+  <button id="tf_15m" class="tfbtn" title="Intraday (ES, via serveur)">15m</button>
+  <button id="tf_60m" class="tfbtn" title="Intraday (ES, via serveur)">1h</button>
+  <span style="width:1px;height:22px;background:var(--border);margin:0 6px"></span>
+  <button id="tf1d" class="tfbtn active">1J</button>
+  <button id="tf1w" class="tfbtn">1S</button>
+  <button id="tf1m" class="tfbtn">1M</button>
+  <span style="width:1px;height:22px;background:var(--border);margin:0 4px"></span>
+  <button id="stepBack" title="Reculer">⏮ Recul</button>
+  <button id="play" class="primary" title="Lecture/Pause">▶ Lecture</button>
+  <button id="step">⏭ Avancer (→)</button>
+  <div class="speed">
+    Vitesse
+    <select id="speed" style="width:auto">
+      <option value="1000">0.5×</option>
+      <option value="500" selected>1×</option>
+      <option value="200">2×</option>
+      <option value="80">5×</option>
+      <option value="20">20×</option>
+    </select>
+  </div>
+  <span style="width:1px;height:22px;background:var(--border);margin:0 4px"></span>
+  <select id="liveSym" style="width:auto">
+    <option value="ES=F">Future ES (≈24h)</option>
+    <option value="^GSPC">Indice S&amp;P 500</option>
+    <option value="SPY">ETF SPY</option>
+  </select>
+  <button id="liveBtn" title="Cours en direct toutes les 5s">🔴 LIVE</button>
+  <div class="spacer"></div>
+  <span class="kbd">→ avancer</span>
+  <span class="kbd">B achat</span>
+  <span class="kbd">S vente</span>
+  <span class="kbd">F clôturer</span>
+  <button id="reset">↺ Réinitialiser</button>
+</div>
+
+<div class="main">
+  <div class="chartwrap"><div id="chart"></div></div>
+
+  <aside class="sidebar">
+    <div class="section">
+      <h2>Compte</h2>
+      <div class="row"><span class="lbl">Capital</span><span class="big" id="equity">10 000 $</span></div>
+      <div class="row"><span class="lbl">Liquidités</span><span id="cash" class="pos">10 000 $</span></div>
+      <div class="row"><span class="lbl">P&amp;L latent</span><span id="upnl" class="pos">0 $</span></div>
+      <div class="row"><span class="lbl">P&amp;L réalisé</span><span id="rpnl" class="pos">0 $</span></div>
+      <div class="row"><span class="lbl">Rendement</span><span id="retpct" class="pos">0,0 %</span></div>
+    </div>
+
+    <div class="section">
+      <h2>Passer un ordre</h2>
+      <div class="grid2">
+        <div class="fld">
+          <label>Taille (contrats)</label>
+          <input type="number" id="qty" value="1" min="1" step="1"/>
+        </div>
+        <div class="fld">
+          <label>$ / point</label>
+          <input type="number" id="mult" value="50" min="1" step="1"/>
+        </div>
+      </div>
+      <div class="grid2">
+        <div class="fld">
+          <label>Stop Loss (pts, 0=off)</label>
+          <input type="number" id="sl" value="0" min="0" step="5"/>
+        </div>
+        <div class="fld">
+          <label>Take Profit (pts, 0=off)</label>
+          <input type="number" id="tp" value="0" min="0" step="5"/>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:6px">
+        <button class="buy" id="buyBtn">▲ ACHAT (B)</button>
+        <button class="sell" id="sellBtn">▼ VENTE (S)</button>
+      </div>
+      <div id="openPosBox"></div>
+    </div>
+
+    <div class="section">
+      <h2>Statistiques</h2>
+      <div class="row"><span class="lbl">Trades</span><span id="nTrades">0</span></div>
+      <div class="row"><span class="lbl">Gagnants</span><span id="wins" class="up">0</span></div>
+      <div class="row"><span class="lbl">Perdants</span><span id="losses" class="down">0</span></div>
+      <div class="row"><span class="lbl">Win rate</span><span id="winrate">—</span></div>
+      <div class="row"><span class="lbl">Profit factor</span><span id="pf">—</span></div>
+    </div>
+
+    <div class="section">
+      <h2>Historique des trades</h2>
+      <div class="trades" id="tradeList"><span style="color:var(--muted);font-size:12px">Aucun trade.</span></div>
+    </div>
+  </aside>
+</div>
+
+<script src="spx_data.js"></script>
+<script>
+(function(){
+  "use strict";
+  const fmt = n => (n>=0?"":"-") + Math.abs(n).toLocaleString('fr-FR',{maximumFractionDigits:0});
+  const fmt2 = n => n.toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const money = n => fmt(Math.round(n)) + " $";
+  const $ = id => document.getElementById(id);
+
+  // ---- Données ----
+  const RAW = (window.SPX_DATA||[]).map(d=>({time:d.t,open:d.o,high:d.h,low:d.l,close:d.c,volume:d.v}));
+  if(!RAW.length){ $("loading").textContent="Erreur: données introuvables (spx_data.js)"; return; }
+
+  // ---- Agrégation timeframe ----
+  function aggregate(tf){
+    if(tf==="1d") return RAW;
+    const out=[]; let cur=null;
+    const keyOf = t=>{
+      const d=new Date(t);
+      if(tf==="1w"){ const day=(d.getUTCDay()+6)%7; const monday=new Date(d); monday.setUTCDate(d.getUTCDate()-day); return monday.toISOString().slice(0,10); }
+      return t.slice(0,7)+"-01"; // mensuel
+    };
+    for(const b of RAW){
+      const k=keyOf(b.time);
+      if(!cur||cur.time!==k){ if(cur)out.push(cur); cur={time:k,open:b.open,high:b.high,low:b.low,close:b.close,volume:b.volume,_last:b.time}; }
+      else { cur.high=Math.max(cur.high,b.high); cur.low=Math.min(cur.low,b.low); cur.close=b.close; cur.volume+=b.volume; cur._last=b.time; }
+    }
+    if(cur)out.push(cur);
+    return out;
+  }
+
+  // ---- État ----
+  let TF="1d";
+  let series=RAW;       // série du timeframe courant
+  let idx=200;          // index de la bougie courante (révélée)
+  let playing=false, timer=null;
+  const START_CAPITAL=10000;
+  let cash=START_CAPITAL, realized=0;
+  let position=null;    // {dir:1/-1, qty, mult, entry, sl, tp, entryTime}
+  let trades=[];
+  // ---- État LIVE / Intraday ----
+  let liveMode=false, liveBars=[], liveSym="ES=F", livePrice=null, liveTime=null, liveTimer=null;
+  let intraday=false, intradayInterval="5m", bucketSec=300, preLive=null;
+  let lastPollMs=0, hbTimer=null;
+  const symLabel=s=>({"ES=F":"Future ES","^GSPC":"S&P 500","SPY":"ETF SPY"}[s]||s);
+  // config des intervalles intraday Yahoo : plage max autorisée + secondes/bougie
+  const ITF={
+    "1m":{range:"5d",  sec:60,   label:"1 min"},
+    "5m":{range:"1mo", sec:300,  label:"5 min"},
+    "15m":{range:"1mo",sec:900,  label:"15 min"},
+    "60m":{range:"3mo",sec:3600, label:"1 heure"}
+  };
+  const ALL_TF_BTN=["tf_1m","tf_5m","tf_15m","tf_60m","tf1d","tf1w","tf1m"];
+  function setActiveTF(id){ ALL_TF_BTN.forEach(b=>$(b)&&$(b).classList.remove("active")); if($(id))$(id).classList.add("active"); }
+  function fmtTime(t){ return (typeof t==="number") ? new Date(t*1000).toLocaleString("fr-FR") : t; }
+
+  // ---- Chart ----
+  const MOIS=["","janv.","févr.","mars","avr.","mai","juin","juil.","août","sept.","oct.","nov.","déc."];
+  // axe : heure locale (Paris) en intraday, dates lisibles en journalier
+  function tickFmt(time,type){
+    if(typeof time==="number"){ return new Date(time*1000).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"}); }
+    if(type===0) return ""+time.year;                       // Année
+    if(type===1) return MOIS[time.month]+" "+time.year;     // Mois
+    return time.day+" "+MOIS[time.month];                   // Jour
+  }
+  function crossFmt(time){
+    if(typeof time==="number"){ return new Date(time*1000).toLocaleString("fr-FR"); }
+    return time.day+" "+MOIS[time.month]+" "+time.year;
+  }
+  const chart=LightweightCharts.createChart($("chart"),{
+    layout:{background:{color:"#0e1117"},textColor:"#d7dde5"},
+    grid:{vertLines:{color:"#1b2230"},horzLines:{color:"#1b2230"}},
+    rightPriceScale:{borderColor:"#2a3340"},
+    timeScale:{borderColor:"#2a3340",rightOffset:6,minBarSpacing:2,timeVisible:true,secondsVisible:false,tickMarkFormatter:tickFmt},
+    crosshair:{mode:LightweightCharts.CrosshairMode.Normal},
+    localization:{locale:"fr-FR",timeFormatter:crossFmt}
+  });
+  const candle=chart.addCandlestickSeries({upColor:"#26a69a",downColor:"#ef5350",borderUpColor:"#26a69a",borderDownColor:"#ef5350",wickUpColor:"#26a69a",wickDownColor:"#ef5350"});
+  const volSeries=chart.addHistogramSeries({priceFormat:{type:"volume"},priceScaleId:"vol"});
+  chart.priceScale("vol").applyOptions({scaleMargins:{top:0.85,bottom:0}});
+  new ResizeObserver(()=>chart.resize($("chart").clientWidth,$("chart").clientHeight)).observe($("chart"));
+
+  // ---- Rendu ----
+  function visible(){ return series.slice(0,idx+1); }
+  function curBar(){ return liveMode ? (liveBars[liveBars.length-1]||series[idx]) : series[idx]; }
+  function curPrice(){ return liveMode ? (livePrice!=null?livePrice:(curBar().close)) : series[idx].close; }
+
+  function render(keepView){
+    if(liveMode){ renderLive(); return; }
+    const v=visible();
+    candle.setData(v);
+    volSeries.setData(v.map(b=>({time:b.time,value:b.volume,color:b.close>=b.open?"rgba(38,166,154,.35)":"rgba(239,83,80,.35)"})));
+    drawPositionLines();
+    if(!keepView) chart.timeScale().scrollToRealTime();
+    $("dateInfo").textContent=fmtTime(curBar().time)+"  ·  "+fmt2(curPrice());
+    updateAccount();
+  }
+
+  function drawPositionLines(){
+    candle.setMarkers(markersForView());
+    // lignes de prix
+    candle.priceLines && candle.priceLines.forEach(l=>candle.removePriceLine(l));
+    candle.priceLines=[];
+    if(position){
+      const add=(price,color,title)=>{ const pl=candle.createPriceLine({price,color,lineWidth:1,lineStyle:2,axisLabelVisible:true,title}); candle.priceLines.push(pl); };
+      add(position.entry, position.dir>0?"#26a69a":"#ef5350", (position.dir>0?"LONG ":"SHORT ")+position.qty);
+      if(position.sl) add(position.dir>0?position.entry-position.sl:position.entry+position.sl,"#ef5350","SL");
+      if(position.tp) add(position.dir>0?position.entry+position.tp:position.entry-position.tp,"#26a69a","TP");
+    }
+  }
+  function markersForView(){
+    const m=[];
+    const num=(liveMode||intraday); // temps numériques en intraday/live, chaînes en journalier
+    for(const t of trades){
+      if((typeof t.entryTime==="number")!==num) continue;
+      m.push({time:t.entryTime,position:t.dir>0?"belowBar":"aboveBar",color:t.dir>0?"#26a69a":"#ef5350",shape:t.dir>0?"arrowUp":"arrowDown",text:(t.dir>0?"B":"S")+t.qty});
+      if(t.exitTime) m.push({time:t.exitTime,position:"inBar",color:t.pnl>=0?"#26a69a":"#ef5350",shape:"circle",text:fmt(Math.round(t.pnl))});
+    }
+    if(position && (typeof position.entryTime==="number")===num) m.push({time:position.entryTime,position:position.dir>0?"belowBar":"aboveBar",color:position.dir>0?"#26a69a":"#ef5350",shape:position.dir>0?"arrowUp":"arrowDown",text:(position.dir>0?"B":"S")+position.qty});
+    // dédoublonnage par time (lightweight exige tri + unique)
+    const seen={}; const out=[];
+    for(const x of m.sort((a,b)=>a.time<b.time?-1:1)){ const k=x.time+x.shape+x.text; if(!seen[k]){seen[k]=1;out.push(x);} }
+    return out;
+  }
+
+  // ---- Trading ----
+  function uPnL(){ if(!position) return 0; return position.dir*(curPrice()-position.entry)*position.qty*position.mult; }
+  function equity(){ return cash+realized+uPnL(); }
+
+  function openPos(dir){
+    if(position){ flat(); }
+    const qty=Math.max(1,parseInt($("qty").value)||1);
+    const mult=Math.max(1,parseFloat($("mult").value)||1);
+    const sl=Math.max(0,parseFloat($("sl").value)||0);
+    const tp=Math.max(0,parseFloat($("tp").value)||0);
+    position={dir,qty,mult,entry:curPrice(),sl,tp,entryTime:curBar().time,live:liveMode};
+    render(true);
+    renderOpenPos();
+  }
+  function flat(reason){
+    if(!position) return;
+    const exit=curPrice();
+    const pnl=position.dir*(exit-position.entry)*position.qty*position.mult;
+    realized+=pnl;
+    trades.push({dir:position.dir,qty:position.qty,entry:position.entry,exit,pnl,
+      entryTime:position.entryTime,exitTime:curBar().time,reason:reason||"manuel",live:position.live});
+    position=null;
+    render(true);
+    renderOpenPos();
+    renderTrades();
+  }
+  // Vérifie SL/TP sur la bougie courante (en intrabar)
+  function checkStops(){
+    if(!position) return;
+    const b=curBar();
+    if(position.dir>0){
+      const slP=position.sl?position.entry-position.sl:null;
+      const tpP=position.tp?position.entry+position.tp:null;
+      if(slP!==null && b.low<=slP){ forceClose(slP,"SL"); return; }
+      if(tpP!==null && b.high>=tpP){ forceClose(tpP,"TP"); return; }
+    } else {
+      const slP=position.sl?position.entry+position.sl:null;
+      const tpP=position.tp?position.entry-position.tp:null;
+      if(slP!==null && b.high>=slP){ forceClose(slP,"SL"); return; }
+      if(tpP!==null && b.low<=tpP){ forceClose(tpP,"TP"); return; }
+    }
+  }
+  function forceClose(price,reason){
+    const pnl=position.dir*(price-position.entry)*position.qty*position.mult;
+    realized+=pnl;
+    trades.push({dir:position.dir,qty:position.qty,entry:position.entry,exit:price,pnl,
+      entryTime:position.entryTime,exitTime:curBar().time,reason,live:position.live});
+    position=null; renderOpenPos(); renderTrades();
+  }
+
+  // ---- Avancement temps ----
+  function stepFwd(){
+    if(liveMode) return;
+    if(idx>=series.length-1){ stop(); return; }
+    idx++;
+    checkStops();
+    render(true);
+    chart.timeScale().scrollToRealTime();
+  }
+  function stepBack(){
+    if(liveMode || idx<=50) return;
+    idx--; render(true);
+  }
+  function play(){ if(liveMode) return; if(playing){stop();return;} playing=true; $("play").textContent="⏸ Pause"; tick(); }
+  function stop(){ playing=false; $("play").textContent="▶ Lecture"; if(timer){clearTimeout(timer);timer=null;} }
+  function tick(){ if(!playing)return; stepFwd(); if(idx>=series.length-1){stop();return;} timer=setTimeout(tick,parseInt($("speed").value)); }
+
+  // ---- UI ----
+  function updateAccount(){
+    const eq=equity(), u=uPnL();
+    $("equity").textContent=money(eq);
+    $("cash").textContent=money(cash);
+    $("rpnl").textContent=money(realized); $("rpnl").className="pos "+(realized>=0?"up":"down");
+    $("upnl").textContent=money(u); $("upnl").className="pos "+(u>=0?"up":"down");
+    const ret=(eq/START_CAPITAL-1)*100;
+    $("retpct").textContent=ret.toLocaleString('fr-FR',{minimumFractionDigits:1,maximumFractionDigits:1})+" %";
+    $("retpct").className="pos "+(ret>=0?"up":"down");
+  }
+  function renderOpenPos(){
+    const box=$("openPosBox");
+    if(!position){ box.innerHTML=""; return; }
+    box.innerHTML='<div class="openpos"><div class="row"><span class="lbl">Position</span>'
+      +'<span class="'+(position.dir>0?"up":"down")+'">'+(position.dir>0?"LONG":"SHORT")+' '+position.qty+' @ '+fmt2(position.entry)+'</span></div>'
+      +'<button class="flat" id="flatBtn">✕ Clôturer (F)</button></div>';
+    $("flatBtn").onclick=()=>flat();
+  }
+  function renderTrades(){
+    const wins=trades.filter(t=>t.pnl>0).length;
+    const losses=trades.filter(t=>t.pnl<0).length;
+    const gross=trades.filter(t=>t.pnl>0).reduce((a,t)=>a+t.pnl,0);
+    const loss=Math.abs(trades.filter(t=>t.pnl<0).reduce((a,t)=>a+t.pnl,0));
+    $("nTrades").textContent=trades.length;
+    $("wins").textContent=wins; $("losses").textContent=losses;
+    $("winrate").textContent=trades.length?((wins/trades.length*100).toFixed(0)+" %"):"—";
+    $("pf").textContent=loss>0?(gross/loss).toFixed(2):(gross>0?"∞":"—");
+    const list=$("tradeList");
+    if(!trades.length){ list.innerHTML='<span style="color:var(--muted);font-size:12px">Aucun trade.</span>'; return; }
+    list.innerHTML=trades.slice().reverse().map(t=>
+      '<div class="trade"><span class="tag '+(t.dir>0?"L":"S")+'">'+(t.dir>0?"L":"S")+'</span>'
+      +'<span>'+t.entryTime.slice(2)+'→'+t.exitTime.slice(2)+' <span style="color:var(--muted)">'+t.reason+'</span></span>'
+      +'<span class="'+(t.pnl>=0?"up":"down")+'">'+fmt(Math.round(t.pnl))+'$</span></div>'
+    ).join("");
+  }
+
+  // ---- Changement de timeframe (conserve la date courante) ----
+  function setTF(tf){
+    stopLivePolling();
+    const wasNum=(liveMode||intraday);
+    const curTime=curBar()?curBar().time:null;
+    liveMode=false; intraday=false;
+    TF=tf; series=aggregate(tf);
+    let ni=-1;
+    if(!wasNum && typeof curTime==="string") ni=series.findIndex(b=>b.time>=curTime);
+    if(ni<0) ni=series.length-1;
+    idx=Math.max(20,ni);
+    setActiveTF({"1d":"tf1d","1w":"tf1w","1m":"tf1m"}[tf]);
+    $("symbolInfo").textContent="S&P 500 · "+({"1d":"Daily","1w":"Weekly","1m":"Monthly"}[tf]);
+    candle.setMarkers([]); candle.setData([]);
+    render(false);
+  }
+  function stopLivePolling(){
+    if(liveTimer){clearInterval(liveTimer);liveTimer=null;}
+    if(hbTimer){clearInterval(hbTimer);hbTimer=null;}
+    $("liveHB").style.display="none";
+    $("liveBtn").textContent="🔴 LIVE"; $("liveBtn").classList.remove("primary");
+  }
+  // ---- Intraday : charger des bougies courtes (ES via serveur) ----
+  async function loadIntraday(interval){
+    const cfg=ITF[interval]; if(!cfg) return false;
+    try{
+      const r=await fetch(`/intraday?symbol=${encodeURIComponent(liveSym)}&interval=${interval}&range=${cfg.range}`);
+      const d=await r.json();
+      if(!d || !d.bars || !d.bars.length) throw new Error("vide");
+      series=d.bars.map(b=>({time:b.t,open:b.o,high:b.h,low:b.l,close:b.c,volume:0}));
+      intraday=true; intradayInterval=interval; bucketSec=cfg.sec;
+      return true;
+    }catch(e){
+      alert("⚠️ Données intraday indisponibles.\n\nLes unités de temps courtes (1m/5m/15m/1h) nécessitent le serveur local.\nLance 'demarrer.bat' et ouvre http://localhost:8765/ (pas par double-clic sur le fichier).");
+      return false;
+    }
+  }
+  async function setIntradayTF(interval){
+    liveSym=$("liveSym").value;
+    const wasLive=liveMode;
+    stopLivePolling();
+    const ok=await loadIntraday(interval);
+    if(!ok){ return; }
+    setActiveTF("tf_"+interval);
+    if(wasLive){
+      liveMode=true; livePrice=null; liveTime=null;
+      liveBars=series.slice();
+      idx=series.length-1;
+      $("liveBtn").textContent="⏹ STOP LIVE"; $("liveBtn").classList.add("primary");
+      $("symbolInfo").textContent=symLabel(liveSym)+" · "+ITF[interval].label+" · 🔴 LIVE";
+      candle.setMarkers([]); candle.setData([]);
+      renderLive(true); chart.timeScale().fitContent();
+      await pollLive(); startLivePolling();
+    } else {
+      liveMode=false;
+      // mode replay intraday : on cache la dernière moitié pour pouvoir avancer
+      idx=Math.max(20,Math.floor(series.length*0.55));
+      $("symbolInfo").textContent=symLabel(liveSym)+" · "+ITF[interval].label+" (replay)";
+      candle.setMarkers([]); candle.setData([]);
+      render(false);
+      const from=Math.max(0,idx-150); chart.timeScale().setVisibleLogicalRange({from,to:idx+6});
+    }
+  }
+
+  // ---- Démarrage à une date ----
+  function startAt(dateStr){
+    stop();
+    if(liveMode||intraday){
+      stopLivePolling(); liveMode=false; intraday=false;
+      if(!["1w","1m"].includes(TF)){ TF="1d"; }
+      setActiveTF({"1d":"tf1d","1w":"tf1w","1m":"tf1m"}[TF]);
+      $("symbolInfo").textContent="S&P 500 · "+({"1d":"Daily","1w":"Weekly","1m":"Monthly"}[TF]);
+      candle.setMarkers([]); candle.setData([]);
+    }
+    let ni=RAW.findIndex(b=>b.time>=dateStr);
+    if(ni<0) ni=RAW.length-1;
+    ni=Math.max(60,ni);
+    // mapper sur le TF courant
+    const t=RAW[ni].time;
+    if(TF!=="1d"){ series=aggregate(TF); }
+    let i=series.findIndex(b=>b.time>=t);
+    idx=Math.max(20,i<0?series.length-1:i);
+    render(false);
+    // zoom sur les ~150 dernières bougies révélées
+    const from=Math.max(0,idx-150);
+    chart.timeScale().setVisibleLogicalRange({from,to:idx+6});
+  }
+
+  // ---- Events ----
+  $("step").onclick=stepFwd;
+  $("stepBack").onclick=stepBack;
+  $("play").onclick=play;
+  $("buyBtn").onclick=()=>openPos(1);
+  $("sellBtn").onclick=()=>openPos(-1);
+  $("tf1d").onclick=()=>setTF("1d");
+  $("tf1w").onclick=()=>setTF("1w");
+  $("tf1m").onclick=()=>setTF("1m");
+  $("setStart").onclick=()=>{ if($("startDate").value) startAt($("startDate").value); };
+  $("randomStart").onclick=()=>{
+    const r=Math.floor(Math.random()*(RAW.length-800))+200;
+    startAt(RAW[r].time);
+  };
+  // Sauter à la dernière valeur réelle (S&P actuel ~7600)
+  function jumpToLatest(){
+    stop(); stopLivePolling(); liveMode=false; intraday=false;
+    TF="1d"; series=RAW; idx=RAW.length-1;
+    setActiveTF("tf1d");
+    $("symbolInfo").textContent="S&P 500 · Daily";
+    candle.setMarkers([]); candle.setData([]);
+    render(false);
+    const from=Math.max(0,idx-150);
+    chart.timeScale().setVisibleLogicalRange({from,to:idx+6});
+  }
+  $("goLatest").onclick=jumpToLatest;
+  // Aller à l'instant présent réel (live 1 minute, dernière minute cotée)
+  async function goNow(){
+    await enterLive("1m");
+    chart.timeScale().scrollToRealTime();
+  }
+  $("goNow").onclick=goNow;
+  $("reset").onclick=()=>{
+    if(!confirm("Réinitialiser le compte et les trades ?")) return;
+    cash=START_CAPITAL; realized=0; position=null; trades=[];
+    renderOpenPos(); renderTrades(); render(true);
+  };
+  document.addEventListener("keydown",e=>{
+    if(["INPUT","SELECT"].includes(e.target.tagName)) return;
+    if(e.key==="ArrowRight"){e.preventDefault();stepFwd();}
+    else if(e.key==="ArrowLeft"){e.preventDefault();stepBack();}
+    else if(e.key.toLowerCase()==="b"){openPos(1);}
+    else if(e.key.toLowerCase()==="s"){openPos(-1);}
+    else if(e.key.toLowerCase()==="f"){flat();}
+    else if(e.key===" "){e.preventDefault();play();}
+  });
+
+  // ============ MODE LIVE (cours en direct toutes les 5s) ============
+  function renderLive(full){
+    const b=liveBars[liveBars.length-1];
+    if(full){ candle.setData(liveBars.length?liveBars:[]); volSeries.setData([]); }
+    else if(b){ candle.update(b); } // mise à jour incrémentale de la bougie en cours (fluide)
+    drawPositionLines();
+    if(b){
+      const d=new Date((liveTime||b.time)*1000);
+      $("dateInfo").textContent="🔴 LIVE "+d.toLocaleString('fr-FR')+"  ·  "+fmt2(curPrice());
+    }
+    updateAccount();
+  }
+  function updateHB(){
+    if(!liveMode){ $("liveHB").style.display="none"; return; }
+    $("liveHB").style.display="";
+    const s=lastPollMs?Math.round((Date.now()-lastPollMs)/1000):0;
+    $("liveHB").textContent="🟢 auto-actualisé il y a "+s+" s";
+  }
+  function startLivePolling(){
+    if(liveTimer)clearInterval(liveTimer);
+    liveTimer=setInterval(pollLive,5000);
+    lastPollMs=Date.now();
+    if(hbTimer)clearInterval(hbTimer);
+    hbTimer=setInterval(updateHB,1000); updateHB();
+  }
+  function updateLiveCandle(price,ts){
+    const b0=Math.floor(ts/bucketSec)*bucketSec; // bucket selon l'unité de temps choisie
+    const last=liveBars[liveBars.length-1];
+    if(!last || last.time<b0){
+      liveBars.push({time:b0,open:price,high:price,low:price,close:price});
+    } else if(last.time===b0){
+      last.high=Math.max(last.high,price);
+      last.low=Math.min(last.low,price);
+      last.close=price;
+    } else { // ts plus ancien que la dernière bougie : on actualise juste la clôture
+      last.close=price;
+    }
+    if(position && position.live) checkStops();
+  }
+  async function pollLive(){
+    if(!liveMode) return;
+    try{
+      const r=await fetch("/quote?symbol="+encodeURIComponent(liveSym));
+      const q=await r.json();
+      if(q && !q.error && q.price){
+        livePrice=q.price; liveTime=q.time||Math.floor(Date.now()/1000);
+        updateLiveCandle(livePrice,liveTime);
+        renderLive(false);
+      }
+      lastPollMs=Date.now(); updateHB();
+    }catch(e){ /* erreur réseau transitoire, on réessaie au prochain tick */ }
+  }
+  async function enterLive(forceInterval){
+    stop();
+    if(liveTimer){clearInterval(liveTimer);liveTimer=null;}
+    if(!liveMode) preLive={intraday,TF,idx};   // mémorise l'état pour y revenir au STOP
+    liveSym=$("liveSym").value;
+    // unité forcée, sinon l'unité intraday courante, sinon 1 min
+    const interval = forceInterval || (intraday ? intradayInterval : "1m");
+    liveMode=true; livePrice=null; liveTime=null;
+    $("liveBtn").textContent="⏹ STOP LIVE"; $("liveBtn").classList.add("primary");
+    $("symbolInfo").textContent=symLabel(liveSym)+" · chargement…";
+    candle.setMarkers([]);
+    const ok=await loadIntraday(interval);
+    if(!ok){ liveMode=false; stopLivePolling(); return; }
+    bucketSec=ITF[interval].sec;
+    setActiveTF("tf_"+interval);
+    liveBars=series.slice();
+    idx=series.length-1;
+    $("symbolInfo").textContent=symLabel(liveSym)+" · "+ITF[interval].label+" · 🔴 LIVE";
+    candle.setData([]);
+    renderLive(true);
+    if(liveBars.length) chart.timeScale().fitContent();
+    await pollLive();
+    startLivePolling();
+  }
+  function exitLive(){
+    liveMode=false;
+    stopLivePolling();
+    candle.setMarkers([]); candle.setData([]);
+    // revenir à l'état d'avant le LIVE
+    if(preLive && !preLive.intraday){
+      intraday=false; TF=preLive.TF; series=aggregate(TF);
+      idx=Math.min(Math.max(20,preLive.idx), series.length-1);
+      setActiveTF({"1d":"tf1d","1w":"tf1w","1m":"tf1m"}[TF]);
+      $("symbolInfo").textContent="S&P 500 · "+({"1d":"Daily","1w":"Weekly","1m":"Monthly"}[TF]);
+    } else {
+      intraday=false; TF="1d"; series=RAW; idx=series.length-1;
+      setActiveTF("tf1d"); $("symbolInfo").textContent="S&P 500 · Daily";
+    }
+    render(false);
+    const from=Math.max(0,idx-150);
+    chart.timeScale().setVisibleLogicalRange({from,to:idx+6});
+  }
+  $("liveBtn").onclick=()=>{ liveMode?exitLive():enterLive(); };
+  // boutons d'unités de temps intraday
+  $("tf_1m").onclick=()=>setIntradayTF("1m");
+  $("tf_5m").onclick=()=>setIntradayTF("5m");
+  $("tf_15m").onclick=()=>setIntradayTF("15m");
+  $("tf_60m").onclick=()=>setIntradayTF("60m");
+
+  // ---- Init ----
+  $("startDate").value="2020-01-02";
+  $("startDate").min=RAW[0].time; $("startDate").max=RAW[RAW.length-1].time;
+  $("loading").style.display="none";
+  jumpToLatest();   // affiche d'emblée la valeur actuelle réelle (~7600)
+  renderTrades();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+# Fichiers temporaires / système
+Thumbs.db
+Desktop.ini
+*.tmp
+*.log
+~$*
